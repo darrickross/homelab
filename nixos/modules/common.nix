@@ -3,6 +3,9 @@
 # a plain assignment, anything else needs lib.mkForce.
 { config, lib, ... }:
 {
+  # The admin's YubiKeys (SSH login and sudo keys): add or revoke them there.
+  imports = [ ./admin-yubikeys.nix ];
+
   nix = {
     settings = {
       experimental-features = [
@@ -51,18 +54,13 @@
   time.timeZone = lib.mkDefault "America/New_York";
   i18n.defaultLocale = lib.mkDefault "en_US.UTF-8";
 
-  # Admin account on every host. Login is SSH with a YubiKey only. sudo asks
-  # for the account password, which is set with `passwd` (by the installer or
-  # by hand) and kept across rebuilds because users stay mutable.
+  # Admin account on every host. SSH login and sudo both need a YubiKey
+  # (PIN + touch); the keys live in admin-yubikeys.nix. The password, set
+  # with `passwd`, is only for logging in at the physical console.
   users.users.architect = {
     isNormalUser = true;
     description = "architect";
     extraGroups = [ "wheel" ];
-    openssh.authorizedKeys.keys = [
-      "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKn9JcmQKEx2sVH7H4shJsrbQocxDF99Xn7P4fFJrDy3AAAABHNzaDo= yubikey_sk_00"
-      "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINZIgKM2XHJR/Y5CgvESvOIt4ba3MyjPIM1pFLSi8ef1AAAABHNzaDo= yubikey_sk_01"
-      "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPiTbygSgSoJF0o8MApZQ4p/n3SuJQ5H3WwRDy3mlkLPAAAABHNzaDo= yubikey_sk_02"
-    ];
   };
 
   # Key-only SSH.

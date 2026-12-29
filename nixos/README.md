@@ -36,11 +36,17 @@ NixOS machines in the homelab, defined by the [`flake.nix`](../flake.nix) at the
   - [5.3 - One-Time Admin Key Setup](#53---one-time-admin-key-setup)
   - [5.4 - Adding Secrets to a Host](#54---adding-secrets-to-a-host)
   - [5.5 - Rotation](#55---rotation)
+- [6 - Admin YubiKeys](#6---admin-yubikeys)
+  - [6.1 - How It Works](#61---how-it-works)
+  - [6.2 - One-Time Setup per YubiKey (Workstation)](#62---one-time-setup-per-yubikey-workstation)
+  - [6.3 - Workstation Agent for Forwarding](#63---workstation-agent-for-forwarding)
+  - [6.4 - Revoking a Lost YubiKey](#64---revoking-a-lost-yubikey)
+  - [6.5 - Console Break-Glass](#65---console-break-glass)
 
 ## 2 - How It Works
 
 - `flake.nix` reads the directories in `nixos/hosts/physical/` and `nixos/hosts/virtual/`. A directory named `foo` becomes `nixosConfigurations.foo`, and `networking.hostName` defaults to `foo`.
-- Every host imports [`modules/common.nix`](./modules/common.nix). It enables flakes, weekly garbage collection, the `architect` admin user with key-only SSH, sops-nix limited to the post-quantum host key, and `system.autoUpgrade`.
+- Every host imports [`modules/common.nix`](./modules/common.nix). It enables flakes, weekly garbage collection, the `architect` admin user (SSH login and sudo by YubiKey only, see [Admin YubiKeys](#6---admin-yubikeys)), sops-nix limited to the post-quantum host key, and `system.autoUpgrade`.
 - Each host also gets the baseline for its kind: [`modules/physical.nix`](./modules/physical.nix) (systemd-boot, firmware, fwupd, smartd) or [`modules/virtual.nix`](./modules/virtual.nix) (QEMU guest profile and agent).
 - `system.autoUpgrade` runs every night around 04:00 (with up to 45 minutes of random delay) and does:
 
@@ -211,3 +217,92 @@ age -d -i "$HOMELAB_SOPS_YUBIKEY_IDENTITY" "$HOMELAB_SOPS_ADMIN_KEY" | age-keyge
 | A secret's value    | Its own schedule, or after any key exposure | `sops nixos/hosts/<kind>/<hostname>/secrets.yaml`, edit, commit, push                                                                                                                                                                                                                                   |
 | Host key            | Reinstall, or suspected compromise          | Generate a new key ([5.4](#54---adding-secrets-to-a-host) steps 1-3), replace it in `.sops.yaml`, then run `sops updatekeys nixos/hosts/<kind>/<hostname>/secrets.yaml`. If the old key was exposed, **also change the secret values**: the old key can still decrypt every past version in git history |
 | Admin key / YubiKey | YubiKey lost or replaced                    | Generate a new admin key ([5.3](#53---one-time-admin-key-setup)), replace `&admin` in `.sops.yaml`, then run `sops updatekeys` on every secrets file (decrypt with the old key or the backup)                                                                                                           |
+
+## 6 - Admin YubiKeys
+
+SSH login and sudo on every host need one of the admin's YubiKeys, with **PIN + touch**. There is no password fallback for sudo. All three YubiKeys are listed in **one file**, [`modules/admin-yubikeys.nix`](./modules/admin-yubikeys.nix), so any one of them works, and revoking a lost one means deleting one entry.
+
+### 6.1 - How It Works
+
+Each YubiKey holds two resident FIDO2 SSH keys:
+
+| Key     | Application | Used for                                         | Installed on hosts as                  |
+| ------- | ----------- | ------------------------------------------------ | -------------------------------------- |
+| `login` | `ssh:`      | SSH login as `architect`                         | `/etc/ssh/authorized_keys.d/architect` |
+| `sudo`  | `ssh:sudo`  | sudo, through a forwarded ssh-agent (`pam_rssh`) | `/etc/ssh/sudo_keys.d/architect`       |
+
+When you run `sudo` on a host:
+
+1. `pam_rssh` sends a random challenge back through your forwarded agent.
+2. Your workstation's agent has the YubiKey sign it. Windows Hello asks for the PIN and a touch.
+3. `pam_rssh` checks the signature against the root-owned `sudo_keys.d` file, and sudo continues.
+
+Every sudo asks again (`timestamp_timeout=0`).
+
+The sudo key is deliberately **not** a login key. While you are connected, anyone with root on that host can use your forwarded agent. Because the agent holds only sudo keys, it can't be used to log in to your other hosts. Each signature still needs your PIN and touch, so **never approve a YubiKey prompt you didn't just cause.**
+
+> [!NOTE]
+> OpenSSH's destination-constrained keys (`ssh-add -h`) can't be used for the sudo key. A constrained key only signs login requests, so it refuses `pam_rssh`'s challenge.
+
+### 6.2 - One-Time Setup per YubiKey (Workstation)
+
+Insert YubiKey `NN` and create its sudo key. This asks for the PIN and a touch:
+
+```bash
+ssh-keygen -t ed25519-sk -O resident -O verify-required -O application=ssh:sudo \
+  -C yubikey_sudo_NN -f ~/.ssh/yubikey_sudo_NN
+cut -d' ' -f1,2 ~/.ssh/yubikey_sudo_NN.pub     # paste this as `sudo = "...";` for yubikey-NN
+```
+
+Do this for all three YubiKeys. Then commit and push.
+
+> [!WARNING]
+> Builds fail until at least one YubiKey has a `sudo` key, because sudo has no password fallback and nobody could sudo otherwise. The same applies if the list is empty.
+
+### 6.3 - Workstation Agent for Forwarding
+
+WSL has no usable ssh-agent of its own: `SSH_AUTH_SOCK` points at the Windows gpg-agent. So run a dedicated agent that holds **only the sudo keys** and is forwarded only to your hosts:
+
+```bash
+SSH_SK_HELPER="/mnt/c/Program Files/OpenSSH/ssh-sk-helper.exe" ssh-agent -a ~/.ssh/agent-sudo.sock
+SSH_AUTH_SOCK=~/.ssh/agent-sudo.sock ssh-add ~/.ssh/yubikey_sudo_00 ~/.ssh/yubikey_sudo_01 ~/.ssh/yubikey_sudo_02
+```
+
+`~/.ssh/config`:
+
+```text
+Host fwd00 fwd00.sol.mw
+    ForwardAgent ~/.ssh/agent-sudo.sock
+```
+
+Adding a key handle doesn't touch the YubiKey. Only signing does, and it only works with whichever YubiKey is plugged in.
+
+### 6.4 - Revoking a Lost YubiKey
+
+1. **Delete its entry** (`yubikey-NN = { ... };`) from [`modules/admin-yubikeys.nix`](./modules/admin-yubikeys.nix), then commit and push.
+2. **Apply it to every host now** instead of waiting for the nightly upgrade. Each sudo asks the remaining YubiKey for PIN and touch:
+
+   ```bash
+   for host in $(nix eval --raw .#nixosConfigurations --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)'); do
+     ssh -t "$host" sudo systemctl start nixos-upgrade.service
+   done
+   ```
+
+3. **Revoke it everywhere else:**
+   - Remove its SSH key from your GitHub account.
+   - If it held a GPG signing subkey, revoke that subkey.
+   - Remove its handle files from `~/.ssh/`.
+
+A finder still needs the PIN: FIDO2 locks after 8 wrong attempts. That gives you time, but don't skip step 2.
+
+### 6.5 - Console Break-Glass
+
+At the machine's own keyboard there is no forwarded agent. Log in as `architect` with the account password (console only, since SSH refuses passwords). Plug in a YubiKey, then load its resident keys into a local agent:
+
+```bash
+eval "$(ssh-agent -s)"
+ssh-add -K          # reads the resident keys from the YubiKey (PIN)
+sudo -i             # PIN + touch
+```
+
+If even that fails, pick an earlier generation from the systemd-boot menu.

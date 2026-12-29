@@ -72,6 +72,19 @@ Full docs: `nixos/README.md`. The things not to break:
     classical, `age1yubikey1`, SSH-derived, PGP, or KMS recipients.
   - The admin key is a post-quantum key stored encrypted to the YubiKey.
     `nix develop` wires it in through `SOPS_AGE_KEY_CMD`.
+- **Admin access is YubiKey-only.** `nixos/modules/admin-yubikeys.nix` is
+  the single list of the admin's YubiKeys. Each one has a `login` key
+  (`ssh:`) and a separate `sudo` key (`ssh:sudo`), all `sk-ssh-ed25519`
+  with PIN + touch.
+  - sudo is `pam_rssh` over a forwarded agent, with `unixAuth = false` (no
+    password fallback) and `timestamp_timeout=0`.
+  - The trusted sudo keys live in the root-owned
+    `/etc/ssh/sudo_keys.d/<user>`. Never point `pam_rssh` at a file the user
+    can write.
+  - Never make a sudo key a login key. The forwarded agent must not be able
+    to log in elsewhere.
+  - Revoking a YubiKey means deleting its entry and upgrading every host.
+  - The assertions in the module guard against lockout. Don't remove them.
 - **Evaluation-time values are not secrets.** sops-nix supplies files at
   activation, so LAN config such as IPs is committed in plain text. Real
   secrets go through `*File` options pointing at

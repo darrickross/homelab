@@ -31,15 +31,15 @@ Bare-metal NixOS host on a Framework Desktop (AMD Ryzen AI Max 300 series).
 
 ## 2 - Machine Summary
 
-| Item            | Value                                                                        |
-| --------------- | ---------------------------------------------------------------------------- |
-| Kind            | Physical (baseline: [`modules/physical.nix`](../../../modules/physical.nix)) |
-| Hardware        | Framework Desktop, AMD Ryzen AI Max 300 series                               |
-| Hardware module | `nixos-hardware.nixosModules.framework-desktop-amd-ai-max-300-series`        |
-| Boot            | UEFI, systemd-boot                                                           |
-| Flake output    | `.#fwd00`                                                                    |
-| Admin user      | `architect` (SSH with YubiKey only, sudo with password)                      |
-| sops key        | `/var/lib/sops-nix/key.txt` (post-quantum, generated on this machine)        |
+| Item            | Value                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------- |
+| Kind            | Physical (baseline: [`modules/physical.nix`](../../../modules/physical.nix))            |
+| Hardware        | Framework Desktop, AMD Ryzen AI Max 300 series                                          |
+| Hardware module | `nixos-hardware.nixosModules.framework-desktop-amd-ai-max-300-series`                   |
+| Boot            | UEFI, systemd-boot                                                                      |
+| Flake output    | `.#fwd00`                                                                               |
+| Admin user      | `architect`: SSH login and sudo by YubiKey (PIN + touch); password for the console only |
+| sops key        | `/var/lib/sops-nix/key.txt` (post-quantum, generated on this machine)                   |
 
 ## 3 - First-Time Bring-Up
 
@@ -51,7 +51,7 @@ Install from the NixOS **26.11** ISO (graphical or minimal):
 
 - Use UEFI and erase the disk.
 - Hostname: `fwd00`.
-- Create the user `architect` and give it a password. sudo uses this password from then on.
+- Create the user `architect` and give it a password. After step 3.6 the password only works for logging in at the console. SSH refuses it, and sudo needs a YubiKey.
 
 If you install a different release, change `system.stateVersion` in [default.nix](./default.nix) to match **before** step 3.5.
 
@@ -97,6 +97,8 @@ No creation rule is needed yet. It's added with the first secret ([section 4](#4
 
 ### 3.5 - Check, Commit, and Push (workstation)
 
+If you haven't yet, create the sudo key on each YubiKey and add it to [`admin-yubikeys.nix`](../../../modules/admin-yubikeys.nix) ([Admin YubiKeys 6.2](../../../README.md#62---one-time-setup-per-yubikey-workstation)). The build refuses to continue without at least one.
+
 ```bash
 git add nixos/hosts/physical/fwd00 .sops.yaml
 nix flake check
@@ -122,12 +124,13 @@ From now on, `/etc/nixos/configuration.nix` is unused. The machine follows the f
 From the workstation, log in with the YubiKey. Password login is refused now:
 
 ```bash
-ssh architect@<ip>
+ssh architect@<ip>                            # needs the agent from Admin YubiKeys 6.3 for sudo
+sudo -v                                       # PIN + touch: sudo works through the forwarded agent
 systemctl list-timers nixos-upgrade.timer     # next automatic upgrade
 fwupdmgr get-updates                          # BIOS / firmware updates from LVFS
 ```
 
-Only log out of the console session once YubiKey login works. If something went wrong, pick the previous generation from the systemd-boot menu.
+Only log out of the console session once **both** YubiKey login and `sudo -v` work. If something went wrong, pick the previous generation from the systemd-boot menu.
 
 ## 4 - After Bring-Up
 
