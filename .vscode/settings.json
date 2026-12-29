@@ -15,6 +15,7 @@
     "FGDSIpNetDriver",
     "homelab",
     "HomeLab",
+    "keygen",
     "libpve",
     "pihole",
     "proxmoxlib",
@@ -22,7 +23,8 @@
     "pveversion",
     "steamcmd",
     "Valheim",
-    "vmbr"
+    "vmbr",
+    "yubikeys"
   ],
   "files.associations": {
     "*plays.yml": "ansible",
