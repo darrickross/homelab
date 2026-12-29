@@ -1,0 +1,25 @@
+# sops recipients for this repo. Public keys only: safe to commit.
+#
+# RULE: every recipient must be a post-quantum age key (age1pq1...).
+# Enforced by `nix flake check` (nixos/checks/sops-post-quantum.sh).
+# No classical age keys, no age1yubikey1..., no SSH-derived keys, no PGP/KMS.
+#
+# Keys:
+#   admin       - homelab admin key, stored on the workstation encrypted to the
+#                 YubiKey (~/.config/age/homelab-admin-pq.key.age). Recipient on
+#                 every rule so the admin can always edit and re-key.
+#   host_<name> - each host's own key at /var/lib/sops-nix/key.txt, generated on
+#                 the host. A host is only a recipient of its own files.
+#
+# Setup and the new-host procedure: nixos/README.md, section "Secrets".
+#
+# keys:
+#   - &admin age1pq1...
+#   - &host_<hostname> age1pq1...
+#
+# creation_rules:
+#   - path_regex: ^nixos/hosts/<physical|virtual>/<hostname>/secrets\.yaml$
+#     key_groups:
+#       - age:
+#           - *admin
+#           - *host_<hostname>

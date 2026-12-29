@@ -10,3 +10,5 @@ Each service is provided as is for anyone to copy and run themselves. As I get s
   - [/docs](/docs/README.md)
   - [/game-server-satisfactory](./game-server-satisfactory/README.md)
     - Satisfactory Local Game Server - <https://www.satisfactorygame.com/>
+  - [/nixos](./nixos/README.md)
+    - NixOS hosts built from the root [`flake.nix`](./flake.nix) that track this repo and update themselves.

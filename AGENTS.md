@@ -18,6 +18,8 @@ for those systems.
 | `ansible/collections/`      | In-repo custom collections: `darrickross.proxmox` and `darrickross.debian`                 |
 | `game-server-satisfactory/` | Satisfactory dedicated server — `nix-configs/` (preferred) and `simple-ubuntu-configs/`    |
 | `docs/`                     | Guides: certificate management (Windows CA), NixOS notes, pihole, full command output logs |
+| `flake.nix`, `nixos/`       | NixOS hosts flake: `nixos/hosts/{physical,virtual}/<name>/`, shared `nixos/modules/`       |
+| `.sops.yaml`                | sops recipients for the flake (post-quantum public keys only)                              |
 
 Two `ansible.cfg` files exist and both matter: the root one pins the inventory
 path (so `ansible-playbook ansible/site.yml` works from the repo root), and
@@ -48,6 +50,118 @@ in-repo collections resolve. Run ansible commands from the repo root.
   disabled) and `ansible-lint` (config `.ansible-lint`, only
   `galaxy[no-changelog]` skipped). VS Code settings in `.vscode/` expect the
   Red Hat Ansible extension.
+
+## NixOS hosts (flake)
+
+Full docs: `nixos/README.md`. The things not to break:
+
+- **Host discovery and naming.** Every directory in `nixos/hosts/physical/`
+  or `nixos/hosts/virtual/` becomes `nixosConfigurations.<dir>`, with
+  `common.nix` plus `physical.nix` or `virtual.nix` imported. Physical hosts
+  are named after the hardware (`<hw><nn>`, e.g. `fwd00`). Virtual hosts are
+  named after the role (`<role><nn>-vm`). `flake.nix` asserts the `-vm` rule,
+  so don't weaken it.
+- **Flakes only see git-tracked files.** `git add` before any `nix` command.
+  A gitignored file such as `secrets.nix` is invisible to the flake.
+- **sops is post-quantum only.** Every recipient must be `age1pq1...`
+  (`age-keygen -pq`, age >= 1.3).
+  - `common.nix` turns off sops-nix's `sshKeyPaths`, `generateKey`, and
+    GnuPG. Hosts decrypt only with `/var/lib/sops-nix/key.txt`, which is
+    generated on the host.
+  - `nix flake check` runs `nixos/checks/sops-post-quantum.sh`. Never add
+    classical, `age1yubikey1`, SSH-derived, PGP, or KMS recipients.
+  - The admin key is a post-quantum key stored encrypted to the YubiKey.
+    `nix develop` wires it in through `SOPS_AGE_KEY_CMD`.
+- **Evaluation-time values are not secrets.** sops-nix supplies files at
+  activation, so LAN config such as IPs is committed in plain text. Real
+  secrets go through `*File` options pointing at
+  `config.sops.secrets.<name>.path`.
+- **Bring-up is manual:** install, generate the host age key, copy out
+  `hardware-configuration.nix` and the public key, push, then one
+  `nixos-rebuild switch --flake github:darrickross/homelab/main#<name>`. The
+  worked example is `nixos/hosts/physical/fwd00/README.md`.
+- **Testing.** Validate in a scratch copy of the repo with `git add -A` and
+  **no commit**: commits are GPG-signed with the YubiKey and will prompt.
+  `nix flake check`, `nix build ...toplevel --dry-run`, and
+  `pkgs.testers.runNixOSTest` (KVM works in WSL here) all run fine there.
+
+### Planned work (NixOS hosts)
+
+Agreed direction, not built yet. Pick this up before extending deployment:
+
+1. **Replace `system.autoUpgrade` with comin.** Today a host deploys
+   whatever is on `main`, so a compromised GitHub account means root on
+   every host, and GitHub's "Verified" badge accepts any key uploaded to
+   the account. comin's `services.comin.gpgPublicKeyPaths` (or
+   `sshAllowedSignersPath`) deploys only commits signed by a key pinned in
+   the host config. It also has `machineId` binding, Prometheus metrics,
+   and `testing-<hostname>` branches.
+2. **Harden the admin key wrapping.** The YubiKey wraps the post-quantum
+   admin key with P-256, which is classical. A stolen copy of that file
+   (from a backup or an old disk) could be unwrapped in a post-quantum
+   future without the YubiKey.
+   - Plan: put a passphrase layer (age scrypt) inside the YubiKey wrapping.
+     Test that it unwraps through `SOPS_AGE_KEY_CMD`.
+   - Evaluate `age-plugin-fido2-hmac` (it depends on working through the
+     Windows-side YubiKey wrapper).
+   - Keep the recovery copy in a *personal* Bitwarden vault item, not an
+     organization collection, whose keys are RSA-wrapped.
+3. **VMs behave like containers.**
+   - The system disk is disposable and built from the flake.
+   - A separate **identity disk** holds the sops key, SSH host keys, and
+     `machine-id`. It is excluded from backups; if lost, re-enroll.
+   - A separate **data disk** holds service state and is backed up.
+   - The base image comes from `nixos-rebuild build-image` (qcow2,
+     `.#vm-bootstrap`) and is never booted before cloning, so no Proxmox
+     template.
+   - A `vm-bootstrap` config runs an idempotent `identity-init` service that
+     runs `age-keygen -pq` if no key exists.
+4. **VM lifecycle states to support:**
+   - fresh enrollment
+   - redeploy while running (comin)
+   - restart after shutdown
+   - system disk replaced by a host-specific image
+   - enrollment stalled
+   - restore from backup
+   - identity lost
+   - migration between hypervisors
+   - scale-out
+   - key compromise
+   - decommission (also purge backups that hold keys)
+
+   Snapshot the data disk before service-version upgrades.
+5. **Enrollment as an Ansible playbook with tagged phases.**
+   - `provision`: Terraform creates the VM, and the recipient is read
+     through the Proxmox guest-agent file-read API, not SSH.
+   - `register`: a PR adds the public key to `.sops.yaml`.
+   - `approve`: human only, with the YubiKey. `sops updatekeys`, then a
+     signed merge.
+   - `deploy`: the host follows its config.
+
+   A runner must never hold a key that can decrypt existing secrets. It may
+   *create* new sops files from generated values, which needs only public
+   keys.
+6. **Minimal SSH.**
+   - Terraform imports the flake-built image.
+   - The host name is passed in through SMBIOS, so the bootstrap config
+     knows which `#<name>` to follow.
+   - The guest agent is limited to read-only RPCs (`--allow-rpcs`).
+   - Disks are formatted by `autoFormat` or systemd-repart.
+   - comin handles deploys and reports status through metrics.
+   - SSH stays as human break-glass access with the YubiKey.
+   - Avoid the nixos-anywhere Terraform module as the main path, since it
+     deploys over SSH.
+7. **Signed tags gate dangerous automation.** A future runner acts only on
+   `deploy/<host>/...` tags signed by the owner's key. It checks them with
+   `git verify-tag` against an allowed-signers list kept in its own
+   config, not read from the repo. Prefer a pull-based agent in the lab
+   over a self-hosted GitHub runner: on a public repo, fork PRs can run code
+   on a self-hosted runner. Runner credentials (Proxmox token, SSH key) are
+   deliberate exceptions to the YubiKey-only rule, and are issued from BWS
+   through their own machine account.
+8. **Terraform scope.** VM definitions can live here. Cluster-level
+   hypervisor config probably cannot, per "What this repo is". Terraform
+   state is plaintext, so no private keys or secrets may pass through it.
 
 ## Credentials and secrets
 
