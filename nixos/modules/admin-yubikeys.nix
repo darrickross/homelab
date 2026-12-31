@@ -53,12 +53,12 @@ in
         # yubikey_sk_01 / yubikey_sudo_01
         yubikey-01 = {
           login = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINZIgKM2XHJR/Y5CgvESvOIt4ba3MyjPIM1pFLSi8ef1AAAABHNzaDo=";
-          sudo = null; # TODO
+          sudo = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMqpYlZMYZaPfpJqjrXWjodltCe3fgdsxiFEwiaxRy66AAAACHNzaDpzdWRv";
         };
         # yubikey_sk_02 / yubikey_sudo_02
         yubikey-02 = {
           login = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIPiTbygSgSoJF0o8MApZQ4p/n3SuJQ5H3WwRDy3mlkLPAAAABHNzaDo=";
-          sudo = null; # TODO
+          sudo = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIMWLSoF1FV66Z5DBNAvoxEOMvf0+nVzGgcftqKAQEfGxAAAACHNzaDpzdWRv";
         };
       };
     };
