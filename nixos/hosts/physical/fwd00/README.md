@@ -114,7 +114,7 @@ Run this **on the console**, not over SSH: it turns off password SSH, so an SSH 
 ```bash
 sudo nixos-rebuild switch --refresh \
   --flake github:darrickross/homelab/main#fwd00 \
-  --extra-experimental-features 'nix-command flakes'
+  --option extra-experimental-features 'nix-command flakes'
 ```
 
 From now on, `/etc/nixos/configuration.nix` is unused. The machine follows the flake on GitHub, and `system.autoUpgrade` pulls `main` every night.
